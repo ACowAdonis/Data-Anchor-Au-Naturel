@@ -1,0 +1,59 @@
+/*
+ * Copyright (c) 2025 Corgi Taco.
+ *
+ *  This Source Code Form is subject to the terms of the Mozilla Public
+ *  License, v. 2.0. If a copy of the MPL was not distributed with this
+ *  file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+package dev.corgitaco.dataanchor.data.type.chunk.network;
+
+import dev.corgitaco.dataanchor.data.TrackedDataContainer;
+import dev.corgitaco.dataanchor.data.registry.TrackedDataKey;
+import dev.corgitaco.dataanchor.data.registry.TrackedDataRegistries;
+import dev.corgitaco.dataanchor.data.type.chunk.SyncedLevelChunkTrackedData;
+import dev.corgitaco.dataanchor.network.Packet;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraft.world.level.chunk.LevelChunk;
+import org.jetbrains.annotations.Nullable;
+
+public record SyncLevelChunkTrackedDataS2C(TrackedDataKey<SyncedLevelChunkTrackedData> dataKey, ChunkPos pos,
+                                           CompoundTag tag) implements Packet {
+
+
+    public SyncLevelChunkTrackedDataS2C(FriendlyByteBuf buf) {
+        this((TrackedDataKey) TrackedDataKey.fromID(TrackedDataRegistries.CHUNK, buf.readResourceLocation()), new ChunkPos(buf.readInt(), buf.readInt()), buf.readNbt());
+    }
+
+    @Override
+    public void write(FriendlyByteBuf buf) {
+        buf.writeResourceLocation(dataKey.getId());
+        buf.writeInt(pos.x);
+        buf.writeInt(pos.z);
+        buf.writeNbt(this.tag);
+    }
+
+    @Override
+    public void handle(@Nullable Level level, @Nullable Player player) {
+        if (level == null) {
+            return;
+        }
+        // Use non-blocking chunk access to avoid potential issues with async chunk loading.
+        ChunkAccess chunkAccess = level.getChunk(pos.x, pos.z, ChunkStatus.FULL, false);
+        if (chunkAccess instanceof LevelChunk chunk && !chunk.isEmpty()) {
+            if (chunk instanceof TrackedDataContainer access) {
+                access.dataAnchor$getTrackedData(this.dataKey).ifPresent(data -> {
+                    if (data instanceof SyncedLevelChunkTrackedData trackedData) {
+                        trackedData.readFromNetwork(tag);
+                    }
+                });
+            }
+        }
+    }
+}
